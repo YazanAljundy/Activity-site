@@ -8,8 +8,10 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (sel) => document.querySelector(sel);
 const ROLE_LABEL = { student: "طالب", admin: "أدمن", super_admin: "سوبر أدمن" };
 
-let me = null;        // صف profiles للمستخدم الحالي
-let activity = null;  // صف النشاط الوحيد
+let me = null;              // صف profiles للمستخدم الحالي
+let activities = [];        // جميع الأنشطة
+let selectedActivityId = null;
+let activity = null;
 
 /* ---------- أدوات صغيرة ---------- */
 
@@ -86,17 +88,19 @@ async function boot() {
     return;
   }
 
-  const [{ data: profile }, { data: act }] = await Promise.all([
+  const [{ data: profile }, { data: acts }] = await Promise.all([
     db.from("profiles").select("*").eq("id", session.user.id).single(),
-    db.from("activity").select("*").eq("id", 1).single(),
+    db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
   ]);
   if (!profile) { await db.auth.signOut(); return boot(); }
 
   me = profile;
-  activity = act;
+  activities = acts || [];
+  selectedActivityId = selectedActivityId || activities[0]?.id || null;
+  activity = activities.find((item) => item.id === selectedActivityId) || activities[0] || null;
   $("#login-screen").hidden = true;
   $("#app").hidden = false;
-  $("#activity-title").textContent = activity.title;
+  $("#activity-title").textContent = me.role === "student" ? "أنشطتي" : "إدارة الأنشطة";
   $("#user-name").textContent = me.full_name || "";
   $("#role-chip").textContent = ROLE_LABEL[me.role];
 
@@ -115,21 +119,64 @@ async function renderStudent() {
   const view = $("#view");
   view.innerHTML = `<p class="empty">جارٍ التحميل…</p>`;
 
-  const [{ data: qs, error: e1 }, { data: ans, error: e2 }] = await Promise.all([
+  const [{ data: acts, error: ae }, { data: qs, error: e1 }, { data: ans, error: e2 }] = await Promise.all([
+    db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
     db.from("questions").select("*").order("position").order("id"),
-    db.from("answers").select("*"), // RLS تُرجع إجاباته هو فقط
+    db.from("answers").select("*"),
   ]);
-  if (e1 || e2) return fail(e1 || e2, "تعذّر تحميل الأسئلة.");
+  if (ae || e1 || e2) return fail(ae || e1 || e2, "تعذّر تحميل الأنشطة.");
 
+  activities = acts || [];
+  if (!activities.length) {
+    view.innerHTML = `<div class="empty-state"><div class="empty-state__icon">؟</div><h2>لا توجد أنشطة حالياً</h2><p>ستظهر الأنشطة والأسئلة هنا بعد أن تضيفها المعلمة.</p></div>`;
+    return;
+  }
+
+  activity = activities.find((item) => item.id === selectedActivityId) || activities[0];
+  selectedActivityId = activity.id;
+
+  const byActivity = Object.fromEntries(activities.map((item) => [item.id, item]));
+  let html = `
+    <div class="activity-heading">
+      <div>
+        <span class="eyebrow">الأنشطة المتاحة</span>
+        <h1>اختر نشاطاً للبدء</h1>
+      </div>
+      <span class="pill-count">${activities.length} نشاط</span>
+    </div>
+    <div class="activity-grid" role="list">`;
+
+  const [{ data: allQuestions }] = await Promise.all([
+    db.from("questions").select("activity_id").in("activity_id", activities.map((item) => item.id)),
+  ]);
+  const questionCounts = {};
+  (allQuestions || []).forEach((q) => { questionCounts[q.activity_id] = (questionCounts[q.activity_id] || 0) + 1; });
+
+  activities.forEach((item) => {
+    const count = questionCounts[item.id] || 0;
+    html += `
+      <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}" role="listitem">
+        <span class="activity-card__status ${item.is_open ? "is-open" : ""}">${item.is_open ? "مفتوح" : "مغلق"}</span>
+        <span class="activity-card__title">${esc(item.title)}</span>
+        <span class="activity-card__meta">${count} ${count === 1 ? "سؤال" : "أسئلة"}</span>
+      </button>`;
+  });
+  html += `</div>`;
+
+  const activityQuestions = (qs || []).filter((q) => q.activity_id === selectedActivityId);
   const byQ = Object.fromEntries((ans || []).map((a) => [a.question_id, a]));
   const closed = !activity.is_open;
 
-  let html = "";
-  if (activity.description) html += `<div class="card"><p style="margin:0;white-space:pre-wrap">${esc(activity.description)}</p></div>`;
+  html += `<section class="activity-detail">
+    <div class="activity-detail__head">
+      <div><span class="eyebrow">النشاط المحدد</span><h2>${esc(activity.title)}</h2></div>
+      <span class="chip ${closed ? "chip--closed" : ""}">${closed ? "مغلق" : "مفتوح للإجابات"}</span>
+    </div>`;
+  if (activity.description) html += `<p class="activity-detail__desc">${esc(activity.description)}</p>`;
   if (closed) html += `<div class="notice">النشاط مغلق الآن، لا يمكن إرسال إجابات أو تعديلها.</div>`;
-  if (!qs.length) html += `<p class="empty">لا توجد أسئلة بعد. ستظهر هنا عندما ترسلها المعلمة.</p>`;
+  if (!activityQuestions.length) html += `<div class="empty-state empty-state--small"><h3>لا توجد أسئلة في هذا النشاط بعد</h3><p>ستظهر الأسئلة عندما تضيفها المعلمة.</p></div>`;
 
-  qs.forEach((q, i) => {
+  activityQuestions.forEach((q, i) => {
     const a = byQ[q.id];
     html += `
       <article class="card q" data-q="${q.id}">
@@ -145,7 +192,14 @@ async function renderStudent() {
         </div>
       </article>`;
   });
+  html += `</section>`;
   view.innerHTML = html;
+
+  view.querySelectorAll("[data-activity]").forEach((card) =>
+    card.addEventListener("click", () => {
+      selectedActivityId = Number(card.dataset.activity);
+      renderStudent();
+    }));
 
   view.querySelectorAll("article.q").forEach((card) => {
     const qid = Number(card.dataset.q);
@@ -245,14 +299,20 @@ async function renderAnswers() {
   const view = $("#view");
   view.innerHTML = `<p class="empty">جارٍ التحميل…</p>`;
 
-  const [qs, ans, scores, profiles] = await Promise.all([
+  const [acts, qs, ans, scores, profiles] = await Promise.all([
+    db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
     db.from("questions").select("*").order("position").order("id"),
     db.from("answers").select("*"),
     db.from("ai_scores").select("*"),
     db.from("profiles").select("id, full_name, role"),
   ]);
-  if (qs.error || ans.error || scores.error || profiles.error)
-    return fail(qs.error || ans.error || scores.error || profiles.error, "تعذّر تحميل الإجابات.");
+  if (acts.error || qs.error || ans.error || scores.error || profiles.error)
+    return fail(acts.error || qs.error || ans.error || scores.error || profiles.error, "تعذّر تحميل الإجابات.");
+
+  activities = acts.data || [];
+  if (!activities.length) return view.innerHTML = `<div class="empty-state"><h2>لا توجد أنشطة بعد</h2><p>أنشئ نشاطاً من تبويب «الأسئلة والنشاط».</p></div>`;
+  if (!activities.some((item) => item.id === selectedActivityId)) selectedActivityId = activities[0].id;
+  activity = activities.find((item) => item.id === selectedActivityId);
 
   const scoreOf = Object.fromEntries(scores.data.map((s) => [s.answer_id, s]));
   const nameOf = Object.fromEntries(profiles.data.map((p) => [p.id, p.full_name || "بدون اسم"]));
@@ -263,20 +323,26 @@ async function renderAnswers() {
     return s && s.status === "done" ? Number(s.ai_percent) + Number(s.assisted_percent) : -1;
   };
 
+  const activityQuestions = qs.data.filter((q) => q.activity_id === selectedActivityId);
+  const activityAnswers = ans.data.filter((a) => activityQuestions.some((q) => q.id === a.question_id));
+
   let html = `
     <div class="stats">
+      <select id="activity-select" aria-label="اختر النشاط">
+        ${activities.map((item) => `<option value="${item.id}" ${item.id === selectedActivityId ? "selected" : ""}>${esc(item.title)}</option>`).join("")}
+      </select>
       <span class="pill">عدد الطلاب: ${studentsCount}</span>
-      <span class="pill">عدد الإجابات: ${ans.data.length}</span>
+      <span class="pill">عدد الإجابات: ${activityAnswers.length}</span>
       <select id="sort" aria-label="الترتيب">
         <option value="ai" ${sortMode === "ai" ? "selected" : ""}>الأعلى احتمالاً للـ AI أولاً</option>
         <option value="name" ${sortMode === "name" ? "selected" : ""}>حسب اسم الطالب</option>
       </select>
     </div>`;
 
-  if (!qs.data.length) html += `<p class="empty">لم تُضف أسئلة بعد. أضفها من تبويب «الأسئلة والنشاط».</p>`;
+  if (!activityQuestions.length) html += `<p class="empty">لم تُضف أسئلة لهذا النشاط بعد. أضفها من تبويب «الأسئلة والنشاط».</p>`;
 
-  qs.data.forEach((q, i) => {
-    const rows = ans.data.filter((a) => a.question_id === q.id);
+  activityQuestions.forEach((q, i) => {
+    const rows = activityAnswers.filter((a) => a.question_id === q.id);
     rows.sort(sortMode === "ai"
       ? (a, b) => totalScore(b) - totalScore(a)
       : (a, b) => nameOf[a.student_id].localeCompare(nameOf[b.student_id], "ar"));
@@ -299,6 +365,10 @@ async function renderAnswers() {
   });
   view.innerHTML = html;
 
+  $("#activity-select")?.addEventListener("change", (e) => {
+    selectedActivityId = Number(e.target.value);
+    renderAnswers();
+  });
   $("#sort")?.addEventListener("change", (e) => { sortMode = e.target.value; renderAnswers(); });
 
   view.querySelectorAll(".arow__text").forEach((p) => p.addEventListener("click", () => p.classList.toggle("open")));
@@ -318,63 +388,113 @@ async function renderAnswers() {
 /* ---------- تبويب إدارة الأسئلة وإعدادات النشاط ---------- */
 async function renderManage() {
   const view = $("#view");
-  const { data: qs, error } = await db.from("questions").select("*").order("position").order("id");
-  if (error) return fail(error, "تعذّر تحميل الأسئلة.");
+  view.innerHTML = `<p class="empty">جارٍ التحميل…</p>`;
+  const [{ data: acts, error: ae }, { data: qs, error: qe }] = await Promise.all([
+    db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
+    db.from("questions").select("*").order("position").order("id"),
+  ]);
+  if (ae || qe) return fail(ae || qe, "تعذّر تحميل الأنشطة.");
+
+  activities = acts || [];
+  if (!activities.some((item) => item.id === selectedActivityId)) selectedActivityId = activities[0]?.id || null;
+  activity = activities.find((item) => item.id === selectedActivityId) || null;
+  const activityQuestions = (qs || []).filter((q) => q.activity_id === selectedActivityId);
 
   view.innerHTML = `
-    <div class="card">
-      <h2>إعدادات النشاط</h2>
-      <label for="act-title">عنوان النشاط</label>
-      <input id="act-title" type="text" value="${esc(activity.title)}">
-      <label for="act-desc">تعليمات للطلاب (اختياري)</label>
-      <textarea id="act-desc" style="min-height:80px">${esc(activity.description)}</textarea>
-      <div class="row" style="margin-top:14px;justify-content:space-between">
-        <label class="switch"><input id="act-open" type="checkbox" ${activity.is_open ? "checked" : ""}> السماح للطلاب بالإرسال والتعديل</label>
-        <button id="act-save" class="btn btn--primary" type="button">حفظ الإعدادات</button>
-      </div>
+    <div class="manage-heading">
+      <div><span class="eyebrow">مكتبة الأنشطة</span><h1>الأنشطة والأسئلة</h1></div>
+      <button id="new-activity" class="btn btn--primary" type="button">+ نشاط جديد</button>
     </div>
-
-    <div class="card">
-      <h2>الأسئلة</h2>
-      <div id="qlist">
-        ${qs.length ? qs.map((q) => `
-          <div class="list-item" data-id="${q.id}">
-            <textarea style="min-height:70px">${esc(q.body)}</textarea>
-            <div class="row row--end" style="margin-top:8px">
-              <button class="btn btn--soft btn--sm" data-act="save">حفظ</button>
-              <button class="btn btn--danger btn--sm" data-act="del">حذف</button>
-            </div>
-          </div>`).join("") : `<p class="empty">لا توجد أسئلة.</p>`}
+    <div class="activity-grid activity-grid--manage" role="list">
+      ${activities.map((item) => `
+        <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}" role="listitem">
+          <span class="activity-card__status ${item.is_open ? "is-open" : ""}">${item.is_open ? "مفتوح" : "مغلق"}</span>
+          <span class="activity-card__title">${esc(item.title)}</span>
+          <span class="activity-card__meta">${(qs || []).filter((q) => q.activity_id === item.id).length} ${((qs || []).filter((q) => q.activity_id === item.id).length === 1) ? "سؤال" : "أسئلة"}</span>
+        </button>`).join("")}
+    </div>
+    ${activity ? `
+      <div class="card">
+        <div class="card-heading">
+          <h2>إعدادات النشاط</h2>
+          <button id="act-delete" class="btn btn--danger btn--sm" type="button">حذف النشاط</button>
+        </div>
+        <label for="act-title">عنوان النشاط</label>
+        <input id="act-title" type="text" value="${esc(activity.title)}">
+        <label for="act-desc">تعليمات للطلاب (اختياري)</label>
+        <textarea id="act-desc" style="min-height:80px">${esc(activity.description)}</textarea>
+        <div class="row" style="margin-top:14px;justify-content:space-between">
+          <label class="switch"><input id="act-open" type="checkbox" ${activity.is_open ? "checked" : ""}> السماح للطلاب بالإرسال والتعديل</label>
+          <button id="act-save" class="btn btn--primary" type="button">حفظ الإعدادات</button>
+        </div>
       </div>
-      <label for="new-q">سؤال جديد</label>
-      <textarea id="new-q" style="min-height:70px" placeholder="اكتب نص السؤال"></textarea>
-      <div class="row row--end" style="margin-top:10px"><button id="add-q" class="btn btn--primary" type="button">إضافة السؤال</button></div>
-    </div>`;
+      <div class="card">
+        <div class="card-heading"><h2>أسئلة النشاط</h2><span class="pill-count">${activityQuestions.length} سؤال</span></div>
+        <div id="qlist">
+          ${activityQuestions.length ? activityQuestions.map((q, i) => `
+            <div class="list-item" data-id="${q.id}">
+              <span class="eyebrow">السؤال ${i + 1}</span>
+              <textarea style="min-height:70px">${esc(q.body)}</textarea>
+              <div class="row row--end" style="margin-top:8px">
+                <button class="btn btn--soft btn--sm" data-act="save">حفظ</button>
+                <button class="btn btn--danger btn--sm" data-act="del">حذف</button>
+              </div>
+            </div>`).join("") : `<div class="empty-state empty-state--small"><h3>لا توجد أسئلة بعد</h3><p>أضف أول سؤال لهذا النشاط.</p></div>`}
+        </div>
+        <label for="new-q">سؤال جديد</label>
+        <textarea id="new-q" style="min-height:70px" placeholder="اكتب نص السؤال"></textarea>
+        <div class="row row--end" style="margin-top:10px"><button id="add-q" class="btn btn--primary" type="button">إضافة السؤال</button></div>
+      </div>` : `<div class="empty-state"><h2>ابدأ نشاطاً جديداً</h2><p>أنشئ نشاطاً وأضف له الأسئلة.</p></div>`}`;
 
-  $("#act-save").onclick = async () => {
+  view.querySelectorAll("[data-activity]").forEach((card) =>
+    card.addEventListener("click", () => {
+      selectedActivityId = Number(card.dataset.activity);
+      renderManage();
+    }));
+
+  $("#new-activity")?.addEventListener("click", async () => {
+    const title = prompt("عنوان النشاط الجديد:");
+    if (!title?.trim()) return;
+    const { data, error } = await db.from("activity").insert({ title: title.trim(), description: "", is_open: true }).select("*").single();
+    if (error) return fail(error, "تعذّرت إضافة النشاط.");
+    selectedActivityId = data.id;
+    toast("تم إنشاء النشاط");
+    renderManage();
+  });
+
+  $("#act-save")?.addEventListener("click", async () => {
     const patch = {
       title: $("#act-title").value.trim() || "النشاط",
       description: $("#act-desc").value.trim(),
       is_open: $("#act-open").checked,
     };
-    const { error } = await db.from("activity").update(patch).eq("id", 1);
+    const { error } = await db.from("activity").update(patch).eq("id", selectedActivityId);
     if (error) return fail(error, "تعذّر حفظ الإعدادات.");
     Object.assign(activity, patch);
-    $("#activity-title").textContent = activity.title;
     toast("تم حفظ الإعدادات");
-  };
+    renderManage();
+  });
 
-  $("#add-q").onclick = async () => {
+  $("#act-delete")?.addEventListener("click", async () => {
+    if (!confirm("سيحذف النشاط وكل أسئلته وإجابات الطلاب المرتبطة به. متابعة؟")) return;
+    const { error } = await db.from("activity").delete().eq("id", selectedActivityId);
+    if (error) return fail(error, "تعذّر حذف النشاط.");
+    selectedActivityId = null;
+    toast("تم حذف النشاط");
+    renderManage();
+  });
+
+  $("#add-q")?.addEventListener("click", async () => {
     const body = $("#new-q").value.trim();
     if (!body) return toast("اكتب نص السؤال أولاً");
-    const position = (qs.at(-1)?.position ?? 0) + 1;
-    const { error } = await db.from("questions").insert({ body, position });
+    const position = (activityQuestions.at(-1)?.position ?? 0) + 1;
+    const { error } = await db.from("questions").insert({ activity_id: selectedActivityId, body, position });
     if (error) return fail(error, "تعذّرت إضافة السؤال.");
     toast("تمت إضافة السؤال");
     renderManage();
-  };
+  });
 
-  $("#qlist").onclick = async (e) => {
+  $("#qlist")?.addEventListener("click", async (e) => {
     const act = e.target.dataset.act;
     if (!act) return;
     const item = e.target.closest(".list-item");
@@ -393,7 +513,7 @@ async function renderManage() {
       if (error) return fail(error, "تعذّر حذف السؤال.");
       renderManage();
     }
-  };
+  });
 }
 
 /* ---------- تبويب المستخدمين (سوبر أدمن فقط): تعيين الأدمن ---------- */

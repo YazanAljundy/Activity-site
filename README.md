@@ -2,7 +2,8 @@
 
 ## خطوات التشغيل
 1. أنشئ مشروعاً في supabase.com
-2. SQL Editor ← الصق محتوى `supabase/schema.sql` ← Run
+2. SQL Editor ← لصنع قاعدة جديدة: الصق `supabase/schema.sql` ← Run
+   - لمشروع قائم بالفعل: شغّل `supabase/migration-multiple-activities.sql` مرة واحدة قبل رفع النسخة الجديدة
 3. Authentication ← Providers ← Email: عطّل "Confirm email" (لأن الحسابات تُنشأ يدوياً)
 4. Authentication ← Users ← Add user: أنشئ حساب السوبر أدمن (ضع Auto Confirm)، ثم شغّل:
    update public.profiles set role='super_admin' where id=(select id from auth.users where email='EMAIL');

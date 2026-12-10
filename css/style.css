@@ -41,7 +41,7 @@ p  { margin: 0 0 1em; }
 /* ---------- عناصر الإدخال ---------- */
 label { display: block; font-weight: 500; margin: 1em 0 .3em; font-size: .95rem; }
 
-input[type=text], input[type=password], textarea, select {
+input[type=text], input[type=tel], input[type=password], textarea, select {
   width: 100%;
   font: inherit;
   color: inherit;
@@ -195,6 +195,129 @@ details.qblock[open] > summary::after { transform: rotate(180deg); }
 .user-row select { width: 150px; }
 .empty { text-align: center; color: var(--ink-soft); padding: 40px 10px; }
 
+/* ---------- الأنشطة المتعددة ---------- */
+.eyebrow {
+  display: block;
+  color: var(--sage);
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  margin-bottom: 4px;
+}
+.activity-heading,
+.manage-heading,
+.activity-detail__head,
+.card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.activity-heading { margin: 4px 0 16px; }
+.activity-heading h1,
+.manage-heading h1 { margin: 0; }
+.pill-count {
+  flex: 0 0 auto;
+  background: var(--sage-wash);
+  color: var(--sage-deep);
+  border-radius: 999px;
+  padding: .35em .9em;
+  font-size: .85rem;
+  font-weight: 600;
+}
+.activity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.activity-grid--manage { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.activity-card {
+  min-height: 128px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 16px;
+  text-align: right;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  box-shadow: 0 3px 14px rgba(31, 50, 57, .04);
+  transition: transform .15s, border-color .15s, box-shadow .15s;
+}
+.activity-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--sage);
+  box-shadow: var(--shadow);
+}
+.activity-card.is-active {
+  border-color: var(--sage-deep);
+  box-shadow: 0 0 0 3px var(--sage-wash), var(--shadow);
+}
+.activity-card__status {
+  margin-right: auto;
+  margin-bottom: 12px;
+  border-radius: 999px;
+  background: var(--line);
+  color: var(--ink-soft);
+  padding: .15em .65em;
+  font-size: .75rem;
+}
+.activity-card__status.is-open {
+  background: var(--ok-wash);
+  color: var(--ok);
+}
+.activity-card__title {
+  width: 100%;
+  font-weight: 600;
+  font-size: 1.02rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.activity-card__meta { color: var(--ink-soft); font-size: .82rem; margin-top: auto; }
+.activity-detail {
+  background: rgba(255, 255, 255, .45);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px;
+}
+.activity-detail__head { margin-bottom: 10px; }
+.activity-detail__head h2 { margin: 0; }
+.activity-detail__desc {
+  background: var(--sage-wash);
+  border-radius: 12px;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  margin-bottom: 14px;
+}
+.chip--closed { background: var(--line); color: var(--ink-soft); }
+.empty-state {
+  min-height: 280px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  color: var(--ink-soft);
+}
+.empty-state h2,
+.empty-state h3 { color: var(--ink); margin: 6px 0; }
+.empty-state--small { min-height: 140px; padding: 20px; }
+.empty-state__icon {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sage-wash);
+  color: var(--sage-deep);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+.manage-heading { margin: 4px 0 16px; }
+.card-heading { margin-bottom: 6px; }
+
 /* ---------- تنبيه عابر ---------- */
 .toast {
   position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
@@ -206,5 +329,16 @@ details.qblock[open] > summary::after { transform: rotate(180deg); }
   .arow { grid-template-columns: 1fr; }
   .login__card { padding: 28px 22px; }
   .card { padding: 18px 16px; }
+  .activity-grid,
+  .activity-grid--manage { grid-template-columns: 1fr 1fr; }
+  .activity-card { min-height: 116px; }
+  .activity-detail { padding: 12px; }
+  .activity-detail__head,
+  .manage-heading,
+  .card-heading { align-items: flex-start; }
+}
+@media (max-width: 420px) {
+  .activity-grid,
+  .activity-grid--manage { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

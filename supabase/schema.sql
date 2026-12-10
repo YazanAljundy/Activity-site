@@ -15,18 +15,19 @@ create table public.profiles (
   created_at timestamptz not null default now()
 );
 
--- النشاط الوحيد: صف واحد فقط (id = 1)
 create table public.activity (
-  id          int primary key default 1 check (id = 1),
+  id          bigint generated always as identity primary key,
   title       text not null default 'النشاط',
   description text not null default '',
-  is_open     boolean not null default true   -- هل يُسمح للطلاب بالإرسال/التعديل؟
+  is_open     boolean not null default true,
+  created_at  timestamptz not null default now()
 );
-insert into public.activity (id, title) values (1, 'نشاط الأسئلة');
+insert into public.activity (title) values ('نشاط الأسئلة');
 
 -- أسئلة المعلمة
 create table public.questions (
   id         bigint generated always as identity primary key,
+  activity_id bigint not null references public.activity(id) on delete cascade,
   position   int  not null default 0,          -- ترتيب العرض
   body       text not null,
   created_at timestamptz not null default now()
@@ -113,8 +114,12 @@ create policy profiles_update_super on public.profiles
 -- activity: الجميع يقرأ، الأدمن يعدّل
 create policy activity_select on public.activity
   for select using (auth.uid() is not null);
+create policy activity_insert on public.activity
+  for insert with check (public.is_admin());
 create policy activity_update on public.activity
   for update using (public.is_admin()) with check (public.is_admin());
+create policy activity_delete on public.activity
+  for delete using (public.is_admin());
 
 -- questions: الجميع يقرأ، الأدمن يضيف/يعدّل/يحذف
 create policy questions_select on public.questions
@@ -130,13 +135,26 @@ create policy answers_select on public.answers
 create policy answers_insert on public.answers
   for insert with check (
     student_id = auth.uid()
-    and (select is_open from public.activity where id = 1)
+    and exists (
+      select 1
+      from public.questions q
+      join public.activity a on a.id = q.activity_id
+      where q.id = question_id and a.is_open
+    )
   );
 
 -- ويعدّلها متى أراد (طالما النشاط مفتوح)، ولا يستطيع نقلها لطالب آخر
 create policy answers_update on public.answers
   for update
-  using (student_id = auth.uid() and (select is_open from public.activity where id = 1))
+  using (
+    student_id = auth.uid()
+    and exists (
+      select 1
+      from public.questions q
+      join public.activity a on a.id = q.activity_id
+      where q.id = question_id and a.is_open
+    )
+  )
   with check (student_id = auth.uid());
 
 -- ai_scores: القراءة للأدمن فقط. لا توجد سياسة كتابة، فالكتابة تتم
@@ -147,7 +165,7 @@ create policy ai_scores_select on public.ai_scores
 -- ---------- 5) صلاحيات الجداول للأدوار ----------
 grant usage on schema public to authenticated;
 grant select, update on public.profiles  to authenticated;
-grant select, update on public.activity  to authenticated;
+grant select, insert, update, delete on public.activity  to authenticated;
 grant select, insert, update, delete on public.questions to authenticated;
 grant select, insert, update on public.answers to authenticated;
 grant select on public.ai_scores to authenticated;
