@@ -35,14 +35,28 @@ function fail(error, fallback = "حدث خطأ، حاول مرة أخرى.") {
   toast(fallback);
 }
 
+/* ---------- تحويل رقم الهاتف إلى بريد داخلي ----------
+   Supabase يعتمد البريد في المصادقة؛ فنحوّل الرقم إلى صيغة موحّدة ثم نُلحق بها نطاقاً وهمياً.
+   النتيجة: 0933123456 → 0933123456@school.local
+   التوحيد يجعل الأشكال التالية كلها تدخل نفس الحساب:
+   0933123456 / 933123456 / +963 933 123 456 / 00963933123456 / أرقام عربية ٠٩٣٣... */
+function phoneToEmail(input) {
+  let d = input
+    .replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x0660) // أرقام هندية-عربية → لاتينية
+    .replace(/\D/g, "");                                  // حذف كل ما ليس رقماً (مسافات، +، -)
+  if (d.startsWith("00")) d = d.slice(2);                 // 00963... → 963...
+  if (d.startsWith("963")) d = "0" + d.slice(3);          // مفتاح سوريا → صفر محلي
+  if (d.length === 9 && d.startsWith("9")) d = "0" + d;   // 933123456 → 0933123456
+  return `${d}@${USERNAME_DOMAIN}`;
+}
+
 /* ---------- تسجيل الدخول والخروج ---------- */
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("#login-error");
   err.hidden = true;
 
-  let id = $("#username").value.trim();
-  if (!id.includes("@")) id = `${id}@${USERNAME_DOMAIN}`; // اسم مستخدم بسيط → بريد داخلي
+  const id = phoneToEmail($("#username").value);
 
   const btn = e.submitter;
   btn.disabled = true;
@@ -50,7 +64,7 @@ $("#login-form").addEventListener("submit", async (e) => {
   btn.disabled = false;
 
   if (error) {
-    err.textContent = "اسم المستخدم أو كلمة المرور غير صحيحة.";
+    err.textContent = "رقم الهاتف أو كلمة المرور غير صحيحة.";
     err.hidden = false;
     return;
   }

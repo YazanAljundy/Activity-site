@@ -6,7 +6,7 @@
 3. Authentication ← Providers ← Email: عطّل "Confirm email" (لأن الحسابات تُنشأ يدوياً)
 4. Authentication ← Users ← Add user: أنشئ حساب السوبر أدمن (ضع Auto Confirm)، ثم شغّل:
    update public.profiles set role='super_admin' where id=(select id from auth.users where email='EMAIL');
-5. أنشئ حسابات الطلاب بنفس الطريقة: البريد بالشكل `اسم@school.local` (يدخل الطالب باسم المستخدم فقط)،
+5. أنشئ حسابات الطلاب بنفس الطريقة: البريد بالشكل `رقم_الهاتف@school.local` مثل `0933123456@school.local` (يدخل المستخدم برقم هاتفه فقط)،
    وضع الاسم الكامل في User Metadata: {"full_name":"اسم الطالب"}
 6. مفتاح Pangram (pangram.com) ثم:
    npm i -g supabase
