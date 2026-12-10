@@ -1,0 +1,17 @@
+# موقع نشاط الأسئلة (HTML/CSS/JS + Supabase)
+
+## خطوات التشغيل
+1. أنشئ مشروعاً في supabase.com
+2. SQL Editor ← الصق محتوى `supabase/schema.sql` ← Run
+3. Authentication ← Providers ← Email: عطّل "Confirm email" (لأن الحسابات تُنشأ يدوياً)
+4. Authentication ← Users ← Add user: أنشئ حساب السوبر أدمن (ضع Auto Confirm)، ثم شغّل:
+   update public.profiles set role='super_admin' where id=(select id from auth.users where email='EMAIL');
+5. أنشئ حسابات الطلاب بنفس الطريقة: البريد بالشكل `اسم@school.local` (يدخل الطالب باسم المستخدم فقط)،
+   وضع الاسم الكامل في User Metadata: {"full_name":"اسم الطالب"}
+6. مفتاح Pangram (pangram.com) ثم:
+   npm i -g supabase
+   supabase login && supabase link --project-ref YOUR_REF
+   supabase secrets set PANGRAM_API_KEY=xxxx
+   supabase functions deploy check-answer
+7. ضع SUPABASE_URL و SUPABASE_ANON_KEY في js/config.js
+8. ارفع المجلد كما هو على Netlify / Vercel / GitHub Pages (موقع ثابت)
