@@ -241,8 +241,8 @@ async function renderStudent() {
       status.textContent = "تم الحفظ " + fmtTime(data.updated_at);
       refresh();
 
-      // فحص الـ AI يتم بصمت في الخلفية؛ لا نعرض أي شيء عنه للطالب ولا ننتظر نتيجته
-      db.functions.invoke("check-answer", { body: { answer_id: data.id } }).catch(() => {});
+      // لا يوجد أي استدعاء للفحص هنا عمداً: الفحص يتم من لوحة الأدمن فقط
+      // (يوفّر الحصة المجانية، ولا يكشف للطالب شيئاً)
     });
   });
 }
@@ -279,24 +279,46 @@ function level(pct) {
   return { cls: "lv-ok", text: "غالباً بشرية" };
 }
 
-function meterHTML(score) {
-  if (!score) return `<div class="meter meter--none">لم تُفحص بعد <button class="btn btn--soft btn--sm" data-scan>فحص</button></div>`;
+// رسائل مفهومة لأخطاء الفحص (الرمز يأتي من الدالة في بداية حقل error)
+const SCAN_ERRORS = {
+  QUOTA_EXCEEDED: "تجاوزت الحصة اليومية، أعد المحاولة غداً",
+  NO_CREDITS: "انتهى رصيد Sapling",
+  BAD_KEY: "مفتاح Sapling غير صالح",
+  NOT_CONFIGURED: "مفتاح Sapling غير مضبوط في Secrets",
+  EMPTY_TEXT: "الإجابة فارغة",
+};
+const scanErrorText = (score) => SCAN_ERRORS[(score.error || "").split(":")[0]] || "تعذّر الفحص";
 
-  if (score.status === "failed") {
-    // Copyleaks يرفض النص الأقصر من 255 حرفاً، فنشرح السبب بدل رسالة عامة
-    if ((score.error || "").includes("TEXT_TOO_SHORT"))
-      return `<div class="meter meter--none">الإجابة قصيرة جداً للفحص (أقل من 255 حرفاً)</div>`;
-    return `<div class="meter meter--none">تعذّر الفحص <button class="btn btn--soft btn--sm" data-scan>إعادة الفحص</button></div>`;
-  }
+function meterHTML(score, answer) {
+  const isSuper = me.role === "super_admin";
+  const scanBtn = (label, attrs = "data-scan") => `<button class="btn btn--soft btn--sm" ${attrs}>${label}</button>`;
+  // الإدخال اليدوي للسوبر أدمن فقط (والقاعدة نفسها ترفض غيره عبر RLS)
+  const manualBtn = (label = "إدخال يدوي") =>
+    isSuper ? `<button class="btn btn--ghost btn--sm" data-manual>${label}</button>` : "";
+
+  if (!score)
+    return `<div class="meter meter--none">لم تُفحص بعد <div class="meter__actions">${scanBtn("فحص")} ${manualBtn()}</div></div>`;
+  if (score.status === "failed")
+    return `<div class="meter meter--none">${esc(scanErrorText(score))} <div class="meter__actions">${scanBtn("إعادة الفحص")} ${manualBtn()}</div></div>`;
 
   const pct = Number(score.ai_percent) || 0;
   const lv = level(pct);
-  const sandbox = (score.label || "").startsWith("Sandbox");
+  const manual = score.source === "manual";
+  const low = !manual && Boolean(score.low_confidence);
+  // الطالب عدّل إجابته بعد آخر فحص آلي: النتيجة تخص النسخة القديمة
+  const stale = !manual && answer && new Date(answer.updated_at) > new Date(score.checked_at);
+
+  let note = low ? "ثقة منخفضة: النص قصير، لا تعتمد على هذه النسبة" : "احتمال أن يكون النص مولّداً";
+  if (manual) note = "نسبة أُدخلت يدوياً من السوبر أدمن";
+
   return `
-    <div class="meter ${lv.cls}">
+    <div class="meter ${lv.cls} ${low ? "meter--low" : ""}">
       <div class="meter__top"><span class="meter__pct">${Math.round(pct)}%</span><span class="meter__label">${lv.text}</span></div>
       <div class="meter__bar"><div class="meter__fill" style="width:${Math.min(100, pct)}%"></div></div>
-      <div class="meter__sub">${sandbox ? "نتيجة تجريبية (Sandbox)" : "نسبة النص المرجّح أنه مولّد"}</div>
+      <div class="meter__sub">${note}</div>
+      ${stale ? `<div class="meter__sub meter__warn">عُدّلت الإجابة بعد الفحص ${scanBtn("أعد الفحص")}</div>` : ""}
+      ${manual && isSuper ? `<div class="meter__actions">${manualBtn("تعديل")} ${scanBtn("فحص بالـ API", "data-scan data-force")}</div>` : ""}
+      ${!manual && isSuper ? `<div class="meter__actions">${manualBtn("تعديل يدوي")}</div>` : ""}
     </div>`;
 }
 
@@ -338,6 +360,7 @@ async function renderAnswers() {
       </select>
       <span class="pill">عدد الطلاب: ${studentsCount}</span>
       <span class="pill">عدد الإجابات: ${activityAnswers.length}</span>
+      <button id="scan-all" class="btn btn--primary btn--sm" type="button">فحص الإجابات غير المفحوصة</button>
       <select id="sort" aria-label="الترتيب">
         <option value="ai" ${sortMode === "ai" ? "selected" : ""}>الأعلى احتمالاً للـ AI أولاً</option>
         <option value="name" ${sortMode === "name" ? "selected" : ""}>حسب اسم الطالب</option>
@@ -364,7 +387,7 @@ async function renderAnswers() {
               <div class="arow__who">${esc(nameOf[a.student_id])}<span class="arow__time">${fmtTime(a.updated_at)}</span></div>
               <p class="arow__text" title="اضغط للتوسيع">${esc(a.body)}</p>
             </div>
-            ${meterHTML(scoreOf[a.id])}
+            ${meterHTML(scoreOf[a.id], a)}
           </div>`).join("") : `<p class="empty">لا توجد إجابات لهذا السؤال بعد.</p>`}
       </details>`;
   });
@@ -378,16 +401,88 @@ async function renderAnswers() {
 
   view.querySelectorAll(".arow__text").forEach((p) => p.addEventListener("click", () => p.classList.toggle("open")));
 
-  // زر الفحص / إعادة الفحص
+  // زر الفحص / إعادة الفحص لإجابة واحدة
   view.querySelectorAll("[data-scan]").forEach((b) =>
     b.addEventListener("click", async () => {
+      // data-force: استبدال نسبة يدوية بنتيجة الفحص الآلي، فنطلب تأكيداً أولاً
+      const force = b.hasAttribute("data-force");
+      if (force && !confirm("ستُستبدل النسبة اليدوية بنتيجة الفحص الآلي. متابعة؟")) return;
       b.disabled = true;
       b.textContent = "جارٍ الفحص…";
       const id = Number(b.closest(".arow").dataset.answer);
-      const { error } = await db.functions.invoke("check-answer", { body: { answer_id: id } });
+      const { data, error } = await db.functions.invoke("check-answer", { body: { answer_id: id, force } });
       if (error) fail(error, "تعذّر الفحص.");
+      else if (data?.status === "failed") toast(SCAN_ERRORS[data.code] || "تعذّر الفحص.");
       renderAnswers();
     }));
+
+  // إدخال النسبة يدوياً (سوبر أدمن): احتياط عند تعطّل الـ API أو نفاد الحصة
+  view.querySelectorAll("[data-manual]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const id = Number(b.closest(".arow").dataset.answer);
+      const cur = scoreOf[id];
+      const input = prompt("أدخل نسبة الـ AI لهذه الإجابة (رقم من 0 إلى 100):", cur?.status === "done" ? Math.round(cur.ai_percent) : "");
+      if (input === null) return;
+      // نقبل الأرقام العربية والفاصلة العشرية العربية
+      const normalized = input.trim().replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x0660).replace("٫", ".");
+      const pct = Number(normalized);
+      if (!normalized || !Number.isFinite(pct) || pct < 0 || pct > 100) return toast("أدخل رقماً بين 0 و100");
+
+      const { error } = await db.from("ai_scores").upsert({
+        answer_id: id,
+        status: "done",
+        ai_percent: Math.round(pct * 100) / 100,
+        assisted_percent: 0,
+        label: pct >= 70 ? "ai" : pct >= 30 ? "mixed" : "human",
+        low_confidence: false,
+        source: "manual",
+        entered_by: me.id,
+        error: null,
+        checked_at: new Date().toISOString(),
+      }, { onConflict: "answer_id" });
+      if (error) return fail(error, "تعذّر حفظ النسبة اليدوية.");
+      toast("تم حفظ النسبة اليدوية");
+      renderAnswers();
+    }));
+
+  // فحص كل ما يحتاج فحصاً في النشاط: غير مفحوص، فاشل، أو عُدّل بعد فحصه.
+  // نتجاوز المفحوص الحديث كي لا نصرف الحصة المجانية مرتين على نفس النص.
+  $("#scan-all")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const todo = activityAnswers.filter((a) => {
+      const sc = scoreOf[a.id];
+      if (sc?.source === "manual") return false; // لا نمسّ النسب اليدوية في الفحص الجماعي
+      return !sc || sc.status === "failed" || new Date(a.updated_at) > new Date(sc.checked_at);
+    });
+    if (!todo.length) return toast("كل الإجابات مفحوصة ومحدّثة");
+
+    const chars = todo.reduce((n, a) => n + a.body.length, 0);
+    if (!confirm(`سيتم فحص ${todo.length} إجابة (حوالي ${chars.toLocaleString("ar")} حرفاً) من حصتك. متابعة؟`)) return;
+
+    btn.disabled = true;
+    let done = 0, stopCode = null, stopped = false;
+    const queue = [...todo];
+
+    // 3 طلبات متوازية: أسرع، وبعيد عن حد المعدّل. نتوقف كلنا عند أول خطأ حصة/مفتاح
+    const worker = async () => {
+      while (queue.length && !stopped) {
+        const a = queue.shift();
+        const { data, error } = await db.functions.invoke("check-answer", { body: { answer_id: a.id } });
+        if (error) { stopped = true; stopCode = "NETWORK"; return; }
+        if (["QUOTA_EXCEEDED", "NO_CREDITS", "BAD_KEY", "NOT_CONFIGURED"].includes(data?.code)) {
+          stopped = true; stopCode = data.code; return;
+        }
+        done++;
+        btn.textContent = `جارٍ الفحص ${done}/${todo.length}`;
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+
+    toast(stopCode
+      ? `توقف الفحص بعد ${done} إجابة: ${SCAN_ERRORS[stopCode] || "تعذّر الاتصال، أعد المحاولة"}`
+      : `تم فحص ${done} إجابة`);
+    renderAnswers();
+  });
 }
 
 /* ---------- تبويب إدارة الأسئلة وإعدادات النشاط ---------- */

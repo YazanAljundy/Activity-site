@@ -342,3 +342,9 @@ details.qblock[open] > summary::after { transform: rotate(180deg); }
   .activity-grid--manage { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* أضف هذا في آخر css/style.css: شكل النتيجة منخفضة الثقة وتنبيه "عُدّلت بعد الفحص" */
+.meter--low .meter__fill { opacity: .4; }
+.meter--low .meter__pct  { opacity: .65; }
+.meter__warn { color: var(--mid); margin-top: 4px; }
+.meter__actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
