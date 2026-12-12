@@ -23,9 +23,11 @@ const fmtTime = (iso) =>
   new Date(iso).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" });
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, kind = "") {
   const t = $("#toast");
   t.textContent = msg;
+  t.classList.remove("toast--error", "toast--success");
+  if (kind) t.classList.add(`toast--${kind}`);
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 2600);
@@ -34,7 +36,78 @@ function toast(msg) {
 // أخطاء قاعدة البيانات تُعرض بجملة مفهومة بدل نص تقني
 function fail(error, fallback = "حدث خطأ، حاول مرة أخرى.") {
   console.error(error);
-  toast(fallback);
+  toast(fallback, "error");
+}
+
+function setButtonLoading(button, label) {
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = label;
+  return () => {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = originalText;
+  };
+}
+
+function showViewError(view, error, message, retry) {
+  view.innerHTML = `
+    <div class="error-state" role="alert">
+      <span class="error-state__icon" aria-hidden="true">!</span>
+      <h2>لم نتمكن من تحميل المحتوى</h2>
+      <p>${message}</p>
+      <button class="btn btn--soft" type="button">إعادة المحاولة</button>
+    </div>`;
+  observeReveals(view, "error");
+  view.querySelector("button").addEventListener("click", retry);
+  fail(error, message);
+}
+
+const revealedPanels = new Set();
+let revealObserver = null;
+
+function observeReveals(root, panel) {
+  const elements = root.querySelectorAll(
+    ".activity-card, .activity-detail, article.q, details.qblock, .arow, .card, .user-row, .manage-heading, .stats, .empty-state, .error-state",
+  );
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (revealedPanels.has(panel) || reduceMotion || !("IntersectionObserver" in window)) {
+    elements.forEach((element) => element.classList.add("is-visible"));
+    revealedPanels.add(panel);
+    return;
+  }
+
+  revealedPanels.add(panel);
+  if (!revealObserver) {
+    revealObserver = new IntersectionObserver((entries, observer) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-visible");
+        observer.unobserve(entry.target);
+      });
+    }, { threshold: 0.08, rootMargin: "0px 0px -24px 0px" });
+  }
+
+  elements.forEach((element, index) => {
+    element.classList.add("reveal");
+    element.style.setProperty("--reveal-delay", `${Math.min(index, 5) * 42}ms`);
+    revealObserver.observe(element);
+  });
+}
+
+function loadingMarkup(label) {
+  return `
+    <div class="loading-state" role="status">
+      <span class="loading-state__spinner" aria-hidden="true"></span>
+      <span>${label}</span>
+      <div class="loading-skeleton" aria-hidden="true">
+        <span class="loading-skeleton__card"></span>
+        <span class="loading-skeleton__card"></span>
+        <span class="loading-skeleton__card"></span>
+      </div>
+    </div>`;
 }
 
 /* ---------- تحويل رقم الهاتف إلى بريد داخلي ----------
@@ -60,10 +133,19 @@ $("#login-form").addEventListener("submit", async (e) => {
 
   const id = phoneToEmail($("#username").value);
 
-  const btn = e.submitter;
-  btn.disabled = true;
-  const { error } = await db.auth.signInWithPassword({ email: id, password: $("#password").value });
-  btn.disabled = false;
+  const btn = e.submitter || e.currentTarget.querySelector('button[type="submit"]');
+  const restoreButton = setButtonLoading(btn, "جارٍ تسجيل الدخول…");
+  let error;
+  try {
+    ({ error } = await db.auth.signInWithPassword({ email: id, password: $("#password").value }));
+  } catch (requestError) {
+    console.error(requestError);
+    err.textContent = "تعذّر الاتصال. تحقق من الإنترنت وحاول مجدداً.";
+    err.hidden = false;
+    restoreButton();
+    return;
+  }
+  restoreButton();
 
   if (error) {
     err.textContent = "رقم الهاتف أو كلمة المرور غير صحيحة.";
@@ -117,18 +199,19 @@ async function boot() {
    ===================================================================== */
 async function renderStudent() {
   const view = $("#view");
-  view.innerHTML = `<p class="empty">جارٍ التحميل…</p>`;
+  view.innerHTML = loadingMarkup("جارٍ تحميل الأنشطة والأسئلة…");
 
   const [{ data: acts, error: ae }, { data: qs, error: e1 }, { data: ans, error: e2 }] = await Promise.all([
     db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
     db.from("questions").select("*").order("position").order("id"),
     db.from("answers").select("*"),
   ]);
-  if (ae || e1 || e2) return fail(ae || e1 || e2, "تعذّر تحميل الأنشطة.");
+  if (ae || e1 || e2) return showViewError(view, ae || e1 || e2, "تحقق من اتصال الإنترنت وحاول مجدداً.", renderStudent);
 
   activities = acts || [];
   if (!activities.length) {
     view.innerHTML = `<div class="empty-state"><div class="empty-state__icon">؟</div><h2>لا توجد أنشطة حالياً</h2><p>ستظهر الأنشطة والأسئلة هنا بعد أن تضيفها المعلمة.</p></div>`;
+    observeReveals(view, "student");
     return;
   }
 
@@ -144,7 +227,7 @@ async function renderStudent() {
       </div>
       <span class="pill-count">${activities.length} نشاط</span>
     </div>
-    <div class="activity-grid" role="list">`;
+    <div class="activity-grid">`;
 
   const [{ data: allQuestions }] = await Promise.all([
     db.from("questions").select("activity_id").in("activity_id", activities.map((item) => item.id)),
@@ -155,7 +238,7 @@ async function renderStudent() {
   activities.forEach((item) => {
     const count = questionCounts[item.id] || 0;
     html += `
-      <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}" role="listitem">
+      <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}">
         <span class="activity-card__status ${item.is_open ? "is-open" : ""}">${item.is_open ? "مفتوح" : "مغلق"}</span>
         <span class="activity-card__title">${esc(item.title)}</span>
         <span class="activity-card__meta">${count} ${count === 1 ? "سؤال" : "أسئلة"}</span>
@@ -183,10 +266,10 @@ async function renderStudent() {
         <div class="q__num">${i + 1}</div>
         <div class="q__text">${esc(q.body)}</div>
         <div class="q__body">
-          <textarea ${closed ? "disabled" : ""} placeholder="اكتب إجابتك هنا">${esc(a?.body ?? "")}</textarea>
+          <textarea aria-label="إجابة السؤال ${i + 1}" ${closed ? "disabled" : ""} placeholder="اكتب إجابتك هنا">${esc(a?.body ?? "")}</textarea>
           <div class="q__foot">
             <button class="btn btn--primary" type="button" disabled>${a ? "حفظ التعديل" : "إرسال الإجابة"}</button>
-            <span class="q__status ${a ? "saved" : ""}">${a ? "تم الحفظ " + fmtTime(a.updated_at) : "لم تُرسل بعد"}</span>
+            <span class="q__status ${a ? "saved" : ""}" role="status" aria-live="polite">${a ? "تم الحفظ " + fmtTime(a.updated_at) : "لم تُرسل بعد"}</span>
             <span class="q__count"></span>
           </div>
         </div>
@@ -194,6 +277,7 @@ async function renderStudent() {
   });
   html += `</section>`;
   view.innerHTML = html;
+  observeReveals(view, "student");
 
   view.querySelectorAll("[data-activity]").forEach((card) =>
     card.addEventListener("click", () => {
@@ -219,23 +303,31 @@ async function renderStudent() {
 
     btn.addEventListener("click", async () => {
       const body = ta.value.trim();
-      btn.disabled = true;
       status.className = "q__status";
       status.textContent = "جارٍ الحفظ…";
+      const restoreButton = setButtonLoading(btn, "جارٍ الحفظ…");
 
       // upsert: إدراج أول مرة، وتعديل نفس الصف لاحقاً (القيد unique(question_id, student_id))
-      const { data, error } = await db
-        .from("answers")
-        .upsert({ question_id: qid, student_id: me.id, body }, { onConflict: "question_id,student_id" })
-        .select("id, updated_at")
-        .single();
+      let data, error;
+      try {
+        ({ data, error } = await db
+          .from("answers")
+          .upsert({ question_id: qid, student_id: me.id, body }, { onConflict: "question_id,student_id" })
+          .select("id, updated_at")
+          .single());
+      } catch (requestError) {
+        restoreButton();
+        status.textContent = "تعذّر الاتصال. إجابتك ما زالت محفوظة هنا؛ حاول مجدداً.";
+        return fail(requestError, "تعذّر الاتصال. لم تُفقد إجابتك.");
+      }
 
       if (error) {
-        status.textContent = "تعذّر الحفظ، حاول مرة أخرى.";
-        btn.disabled = false;
+        restoreButton();
+        status.textContent = "تعذّر الحفظ. إجابتك ما زالت محفوظة هنا؛ حاول مجدداً.";
         return fail(error, "تعذّر حفظ الإجابة.");
       }
       saved = body;
+      restoreButton();
       btn.textContent = "حفظ التعديل";
       status.className = "q__status saved";
       status.textContent = "تم الحفظ " + fmtTime(data.updated_at);
@@ -259,8 +351,9 @@ function setupAdminTabs() {
 
   const nav = $("#tabs");
   nav.hidden = false;
+  nav.setAttribute("aria-label", "أقسام لوحة الإدارة");
   nav.setAttribute("role", "tablist");
-  nav.innerHTML = tabs.map((t) => `<button role="tab" data-id="${t.id}">${t.label}</button>`).join("");
+  nav.innerHTML = tabs.map((t) => `<button type="button" role="tab" aria-selected="false" data-id="${t.id}">${t.label}</button>`).join("");
 
   const open = (id) => {
     nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.id === id));
@@ -324,7 +417,7 @@ function meterHTML(score, answer) {
 
 async function renderAnswers() {
   const view = $("#view");
-  view.innerHTML = `<p class="empty">جارٍ التحميل…</p>`;
+  view.innerHTML = loadingMarkup("جارٍ تحميل الإجابات…");
 
   const [acts, qs, ans, scores, profiles] = await Promise.all([
     db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
@@ -334,10 +427,14 @@ async function renderAnswers() {
     db.from("profiles").select("id, full_name, role"),
   ]);
   if (acts.error || qs.error || ans.error || scores.error || profiles.error)
-    return fail(acts.error || qs.error || ans.error || scores.error || profiles.error, "تعذّر تحميل الإجابات.");
+    return showViewError(view, acts.error || qs.error || ans.error || scores.error || profiles.error, "تحقق من اتصال الإنترنت وحاول مجدداً.", renderAnswers);
 
   activities = acts.data || [];
-  if (!activities.length) return view.innerHTML = `<div class="empty-state"><h2>لا توجد أنشطة بعد</h2><p>أنشئ نشاطاً من تبويب «الأسئلة والنشاط».</p></div>`;
+  if (!activities.length) {
+    view.innerHTML = `<div class="empty-state"><h2>لا توجد أنشطة بعد</h2><p>أنشئ نشاطاً من تبويب «الأسئلة والنشاط».</p></div>`;
+    observeReveals(view, "answers");
+    return;
+  }
   if (!activities.some((item) => item.id === selectedActivityId)) selectedActivityId = activities[0].id;
   activity = activities.find((item) => item.id === selectedActivityId);
 
@@ -392,6 +489,7 @@ async function renderAnswers() {
       </details>`;
   });
   view.innerHTML = html;
+  observeReveals(view, "answers");
 
   $("#activity-select")?.addEventListener("change", (e) => {
     selectedActivityId = Number(e.target.value);
@@ -399,7 +497,22 @@ async function renderAnswers() {
   });
   $("#sort")?.addEventListener("change", (e) => { sortMode = e.target.value; renderAnswers(); });
 
-  view.querySelectorAll(".arow__text").forEach((p) => p.addEventListener("click", () => p.classList.toggle("open")));
+  view.querySelectorAll(".arow__text").forEach((p) => {
+    p.setAttribute("tabindex", "0");
+    p.setAttribute("role", "button");
+    p.setAttribute("aria-expanded", "false");
+    const toggle = () => {
+      p.classList.toggle("open");
+      p.setAttribute("aria-expanded", String(p.classList.contains("open")));
+    };
+    p.addEventListener("click", toggle);
+    p.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggle();
+      }
+    });
+  });
 
   // زر الفحص / إعادة الفحص لإجابة واحدة
   view.querySelectorAll("[data-scan]").forEach((b) =>
@@ -488,12 +601,12 @@ async function renderAnswers() {
 /* ---------- تبويب إدارة الأسئلة وإعدادات النشاط ---------- */
 async function renderManage() {
   const view = $("#view");
-  view.innerHTML = `<p class="empty">جارٍ التحميل…</p>`;
+  view.innerHTML = loadingMarkup("جارٍ تحميل الأنشطة…");
   const [{ data: acts, error: ae }, { data: qs, error: qe }] = await Promise.all([
     db.from("activity").select("*").order("created_at", { ascending: false }).order("id", { ascending: false }),
     db.from("questions").select("*").order("position").order("id"),
   ]);
-  if (ae || qe) return fail(ae || qe, "تعذّر تحميل الأنشطة.");
+  if (ae || qe) return showViewError(view, ae || qe, "تحقق من اتصال الإنترنت وحاول مجدداً.", renderManage);
 
   activities = acts || [];
   if (!activities.some((item) => item.id === selectedActivityId)) selectedActivityId = activities[0]?.id || null;
@@ -503,11 +616,11 @@ async function renderManage() {
   view.innerHTML = `
     <div class="manage-heading">
       <div><span class="eyebrow">مكتبة الأنشطة</span><h1>الأنشطة والأسئلة</h1></div>
-      <button id="new-activity" class="btn btn--primary" type="button">+ نشاط جديد</button>
+      <button id="new-activity" class="btn btn--primary" type="button" aria-haspopup="dialog" aria-controls="new-activity-dialog">+ نشاط جديد</button>
     </div>
-    <div class="activity-grid activity-grid--manage" role="list">
+    <div class="activity-grid activity-grid--manage">
       ${activities.map((item) => `
-        <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}" role="listitem">
+        <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}">
           <span class="activity-card__status ${item.is_open ? "is-open" : ""}">${item.is_open ? "مفتوح" : "مغلق"}</span>
           <span class="activity-card__title">${esc(item.title)}</span>
           <span class="activity-card__meta">${(qs || []).filter((q) => q.activity_id === item.id).length} ${((qs || []).filter((q) => q.activity_id === item.id).length === 1) ? "سؤال" : "أسئلة"}</span>
@@ -534,7 +647,7 @@ async function renderManage() {
           ${activityQuestions.length ? activityQuestions.map((q, i) => `
             <div class="list-item" data-id="${q.id}">
               <span class="eyebrow">السؤال ${i + 1}</span>
-              <textarea style="min-height:70px">${esc(q.body)}</textarea>
+              <textarea aria-label="نص السؤال ${i + 1}" style="min-height:70px">${esc(q.body)}</textarea>
               <div class="row row--end" style="margin-top:8px">
                 <button class="btn btn--soft btn--sm" data-act="save">حفظ</button>
                 <button class="btn btn--danger btn--sm" data-act="del">حذف</button>
@@ -542,9 +655,25 @@ async function renderManage() {
             </div>`).join("") : `<div class="empty-state empty-state--small"><h3>لا توجد أسئلة بعد</h3><p>أضف أول سؤال لهذا النشاط.</p></div>`}
         </div>
         <label for="new-q">سؤال جديد</label>
-        <textarea id="new-q" style="min-height:70px" placeholder="اكتب نص السؤال"></textarea>
+        <textarea id="new-q" aria-label="نص السؤال الجديد" style="min-height:70px" placeholder="اكتب نص السؤال"></textarea>
         <div class="row row--end" style="margin-top:10px"><button id="add-q" class="btn btn--primary" type="button">إضافة السؤال</button></div>
-      </div>` : `<div class="empty-state"><h2>ابدأ نشاطاً جديداً</h2><p>أنشئ نشاطاً وأضف له الأسئلة.</p></div>`}`;
+      </div>` : `<div class="empty-state"><h2>ابدأ نشاطاً جديداً</h2><p>أنشئ نشاطاً وأضف له الأسئلة.</p></div>`}
+    <dialog id="new-activity-dialog" class="dialog" aria-labelledby="new-activity-title">
+      <form id="new-activity-form" class="dialog__card">
+        <div class="card-heading">
+          <div><span class="eyebrow">نشاط جديد</span><h2 id="new-activity-title">إنشاء نشاط</h2></div>
+          <button class="btn btn--ghost btn--sm" type="button" data-dialog-close aria-label="إغلاق النافذة">إغلاق</button>
+        </div>
+        <label for="new-activity-name">اسم النشاط</label>
+        <input id="new-activity-name" name="title" type="text" required autocomplete="off" placeholder="مثال: مراجعة الوحدة الأولى">
+        <p id="new-activity-error" class="error" role="alert" hidden></p>
+        <div class="dialog__actions">
+          <button class="btn btn--ghost" type="button" data-dialog-close>إلغاء</button>
+          <button class="btn btn--primary" type="submit">إنشاء النشاط</button>
+        </div>
+      </form>
+    </dialog>`;
+  observeReveals(view, "manage");
 
   view.querySelectorAll("[data-activity]").forEach((card) =>
     card.addEventListener("click", () => {
@@ -552,46 +681,105 @@ async function renderManage() {
       renderManage();
     }));
 
-  $("#new-activity")?.addEventListener("click", async () => {
-    const title = prompt("عنوان النشاط الجديد:");
-    if (!title?.trim()) return;
-    const { data, error } = await db.from("activity").insert({ title: title.trim(), description: "", is_open: true }).select("*").single();
-    if (error) return fail(error, "تعذّرت إضافة النشاط.");
-    selectedActivityId = data.id;
-    toast("تم إنشاء النشاط");
-    renderManage();
+  const activityDialog = $("#new-activity-dialog");
+  $("#new-activity")?.addEventListener("click", () => activityDialog.showModal());
+  $("#new-activity-name").addEventListener("input", (e) => e.currentTarget.setCustomValidity(""));
+  activityDialog.querySelectorAll("[data-dialog-close]").forEach((button) =>
+    button.addEventListener("click", () => activityDialog.close()));
+  $("#new-activity-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    if (!form.reportValidity()) return;
+    const titleInput = $("#new-activity-name");
+    const title = titleInput.value.trim();
+    if (!title) {
+      titleInput.setCustomValidity("اكتب اسم النشاط.");
+      titleInput.reportValidity();
+      return;
+    }
+    titleInput.setCustomValidity("");
+    const errorMessage = $("#new-activity-error");
+    errorMessage.hidden = true;
+    const btn = form.querySelector('button[type="submit"]');
+    const restoreButton = setButtonLoading(btn, "جارٍ الإنشاء…");
+    try {
+      const { data, error } = await db.from("activity").insert({
+        title,
+        description: "",
+        is_open: true,
+      }).select("*").single();
+      if (error) {
+        errorMessage.textContent = "تعذّر إنشاء النشاط. تحقق من الاتصال وحاول مجدداً.";
+        errorMessage.hidden = false;
+        return fail(error, "تعذّر إنشاء النشاط.");
+      }
+      selectedActivityId = data.id;
+      activityDialog.close();
+      toast("تم إنشاء النشاط", "success");
+      renderManage();
+    } catch (requestError) {
+      errorMessage.textContent = "تعذّر الاتصال. بقي اسم النشاط محفوظاً في الحقل.";
+      errorMessage.hidden = false;
+      fail(requestError, "تعذّر الاتصال. بقي اسم النشاط محفوظاً.");
+    } finally {
+      restoreButton();
+    }
   });
 
   $("#act-save")?.addEventListener("click", async () => {
+    const btn = $("#act-save");
     const patch = {
       title: $("#act-title").value.trim() || "النشاط",
       description: $("#act-desc").value.trim(),
       is_open: $("#act-open").checked,
     };
-    const { error } = await db.from("activity").update(patch).eq("id", selectedActivityId);
-    if (error) return fail(error, "تعذّر حفظ الإعدادات.");
-    Object.assign(activity, patch);
-    toast("تم حفظ الإعدادات");
-    renderManage();
+    const restoreButton = setButtonLoading(btn, "جارٍ الحفظ…");
+    try {
+      const { error } = await db.from("activity").update(patch).eq("id", selectedActivityId);
+      if (error) return fail(error, "تعذّر حفظ الإعدادات.");
+      Object.assign(activity, patch);
+      toast("تم حفظ الإعدادات", "success");
+      renderManage();
+    } catch (requestError) {
+      fail(requestError, "تعذّر الاتصال. بقيت التعديلات في الحقول.");
+    } finally {
+      restoreButton();
+    }
   });
 
   $("#act-delete")?.addEventListener("click", async () => {
     if (!confirm("سيحذف النشاط وكل أسئلته وإجابات الطلاب المرتبطة به. متابعة؟")) return;
-    const { error } = await db.from("activity").delete().eq("id", selectedActivityId);
-    if (error) return fail(error, "تعذّر حذف النشاط.");
-    selectedActivityId = null;
-    toast("تم حذف النشاط");
-    renderManage();
+    const btn = $("#act-delete");
+    const restoreButton = setButtonLoading(btn, "جارٍ الحذف…");
+    try {
+      const { error } = await db.from("activity").delete().eq("id", selectedActivityId);
+      if (error) return fail(error, "تعذّر حذف النشاط.");
+      selectedActivityId = null;
+      toast("تم حذف النشاط", "success");
+      renderManage();
+    } catch (requestError) {
+      fail(requestError, "تعذّر الاتصال. لم يتم حذف النشاط.");
+    } finally {
+      restoreButton();
+    }
   });
 
   $("#add-q")?.addEventListener("click", async () => {
     const body = $("#new-q").value.trim();
     if (!body) return toast("اكتب نص السؤال أولاً");
     const position = (activityQuestions.at(-1)?.position ?? 0) + 1;
-    const { error } = await db.from("questions").insert({ activity_id: selectedActivityId, body, position });
-    if (error) return fail(error, "تعذّرت إضافة السؤال.");
-    toast("تمت إضافة السؤال");
-    renderManage();
+    const btn = $("#add-q");
+    const restoreButton = setButtonLoading(btn, "جارٍ إضافة السؤال…");
+    try {
+      const { error } = await db.from("questions").insert({ activity_id: selectedActivityId, body, position });
+      if (error) return fail(error, "تعذّرت إضافة السؤال.");
+      toast("تمت إضافة السؤال", "success");
+      renderManage();
+    } catch (requestError) {
+      fail(requestError, "تعذّر الاتصال. بقي نص السؤال في الحقل.");
+    } finally {
+      restoreButton();
+    }
   });
 
   $("#qlist")?.addEventListener("click", async (e) => {
@@ -603,15 +791,32 @@ async function renderManage() {
     if (act === "save") {
       const body = item.querySelector("textarea").value.trim();
       if (!body) return toast("نص السؤال فارغ");
-      const { error } = await db.from("questions").update({ body }).eq("id", id);
-      return error ? fail(error, "تعذّر حفظ السؤال.") : toast("تم حفظ السؤال");
+      const btn = e.target;
+      const restoreButton = setButtonLoading(btn, "جارٍ الحفظ…");
+      try {
+        const { error } = await db.from("questions").update({ body }).eq("id", id);
+        if (error) return fail(error, "تعذّر حفظ السؤال.");
+        toast("تم حفظ السؤال", "success");
+      } catch (requestError) {
+        fail(requestError, "تعذّر الاتصال. بقي نص السؤال في الحقل.");
+      } finally {
+        restoreButton();
+      }
     }
     if (act === "del") {
       // حذف السؤال يحذف معه إجابات الطلاب عليه (on delete cascade)، لذا نؤكد أولاً
       if (!confirm("سيُحذف السؤال وكل الإجابات المرتبطة به. متابعة؟")) return;
-      const { error } = await db.from("questions").delete().eq("id", id);
-      if (error) return fail(error, "تعذّر حذف السؤال.");
-      renderManage();
+      const btn = e.target;
+      const restoreButton = setButtonLoading(btn, "جارٍ الحذف…");
+      try {
+        const { error } = await db.from("questions").delete().eq("id", id);
+        if (error) return fail(error, "تعذّر حذف السؤال.");
+        renderManage();
+      } catch (requestError) {
+        fail(requestError, "تعذّر الاتصال. لم يتم حذف السؤال.");
+      } finally {
+        restoreButton();
+      }
     }
   });
 }
@@ -619,8 +824,9 @@ async function renderManage() {
 /* ---------- تبويب المستخدمين (سوبر أدمن فقط): تعيين الأدمن ---------- */
 async function renderUsers() {
   const view = $("#view");
+  view.innerHTML = loadingMarkup("جارٍ تحميل المستخدمين…");
   const { data, error } = await db.from("profiles").select("*").order("full_name");
-  if (error) return fail(error, "تعذّر تحميل المستخدمين.");
+  if (error) return showViewError(view, error, "تحقق من اتصال الإنترنت وحاول مجدداً.", renderUsers);
 
   view.innerHTML = `
     <div class="card">
@@ -637,6 +843,7 @@ async function renderUsers() {
                </select>`}
         </div>`).join("")}
     </div>`;
+  observeReveals(view, "users");
 
   view.querySelectorAll(".user-row select").forEach((sel) =>
     sel.addEventListener("change", async () => {
