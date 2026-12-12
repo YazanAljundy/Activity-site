@@ -554,7 +554,7 @@ label { margin-top: 1.1rem; line-height: 1.5; }
   box-shadow: 0 1px 4px rgba(31, 50, 57, .05);
 }
 .stats select { width: auto; max-width: 100%; }
-.stats #activity-select { flex: 1 1 100%; }
+.stats #activity-select, .stats #question-select { flex: 1 1 100%; }
 .stats #sort { flex: 1 1 100%; }
 .stats #scan-all { min-height: 44px; }
 
@@ -728,7 +728,7 @@ details.qblock > summary {
   .q__status { flex: 1 1 auto; }
   .q__count { flex: 0 0 auto; margin-inline-start: 0; }
   .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stats #activity-select, .stats #sort { width: 100%; grid-column: 1 / -1; }
+  .stats #activity-select, .stats #question-select, .stats #sort { width: 100%; grid-column: 1 / -1; }
   .stats #scan-all { grid-column: 1 / -1; }
   .stats .pill { justify-content: center; padding-inline: .6rem; text-align: center; }
   details.qblock > summary { align-items: flex-start; gap: 8px; padding: 14px 12px; }
@@ -928,4 +928,114 @@ input, textarea, select {
   }
   .btn:active:not(:disabled), .activity-card:active { transform: none; }
   .dialog, .dialog[open] { transition: none; transform: none; }
+}
+
+/* Compact activity and question dropdowns */
+.activity-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-width: 760px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(31, 50, 57, .035);
+}
+.activity-picker label { margin: 0; font-size: .88rem; }
+.activity-picker select { width: 100%; }
+
+.student-question,
+.manage-question {
+  min-width: 0;
+  margin: 0 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(31, 50, 57, .035);
+}
+.student-question > summary,
+.manage-question > summary {
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  list-style: none;
+  cursor: pointer;
+  transition: background-color .18s ease;
+}
+.student-question > summary::-webkit-details-marker,
+.manage-question > summary::-webkit-details-marker { display: none; }
+.student-question > summary::after,
+.manage-question > summary::after {
+  content: "⌄";
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+  transition: transform .18s ease;
+}
+.student-question[open] > summary,
+.manage-question[open] > summary { background: #f7faf9; }
+.student-question[open] > summary::after,
+.manage-question[open] > summary::after { transform: rotate(180deg); }
+.student-question > summary:focus-visible,
+.manage-question > summary:focus-visible { outline-offset: -3px; }
+.student-question > summary .q__num {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+}
+.student-question > summary .q__text {
+  flex: 1 1 auto;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.student-question__hint,
+.manage-question__number {
+  flex: 0 0 auto;
+  color: var(--ink-soft);
+  font-size: .82rem;
+}
+.student-question > .q.card {
+  display: block;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.student-question > .q.card .q__body { grid-column: auto; }
+.manage-question > summary { align-items: flex-start; }
+.manage-question__number {
+  min-width: 70px;
+  padding-top: 2px;
+  color: var(--sage-deep);
+  font-weight: 600;
+}
+.manage-question__preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 3.2em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.manage-question[open] > .list-item { padding: 12px 14px 14px; }
+.manage-question .list-item { border-top: 1px solid var(--line); }
+
+@media (max-width: 639px) {
+  .activity-picker { padding: 12px; }
+  .student-question > summary,
+  .manage-question > summary { gap: 9px; padding: 11px 10px; }
+  .student-question > summary .q__num {
+    flex-basis: 34px;
+    width: 34px;
+    height: 34px;
+  }
+  .student-question__hint { max-width: 72px; text-align: center; }
+  .manage-question__number { min-width: 62px; font-size: .78rem; }
 }

@@ -11,6 +11,7 @@ const ROLE_LABEL = { student: "طالب", admin: "أدمن", super_admin: "سو�
 let me = null;              // صف profiles للمستخدم الحالي
 let activities = [];        // جميع الأنشطة
 let selectedActivityId = null;
+let selectedQuestionId = null;
 let activity = null;
 
 /* ---------- أدوات صغيرة ---------- */
@@ -69,7 +70,7 @@ let revealObserver = null;
 
 function observeReveals(root, panel) {
   const elements = root.querySelectorAll(
-    ".activity-card, .activity-detail, article.q, details.qblock, .arow, .card, .user-row, .manage-heading, .stats, .empty-state, .error-state",
+    ".activity-card, .activity-picker, .activity-detail, .student-question, .manage-question, article.q, details.qblock, .arow, .card, .user-row, .manage-heading, .stats, .empty-state, .error-state",
   );
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -218,33 +219,23 @@ async function renderStudent() {
   activity = activities.find((item) => item.id === selectedActivityId) || activities[0];
   selectedActivityId = activity.id;
 
-  const byActivity = Object.fromEntries(activities.map((item) => [item.id, item]));
   let html = `
     <div class="activity-heading">
       <div>
         <span class="eyebrow">الأنشطة المتاحة</span>
-        <h1>اختر نشاطاً للبدء</h1>
+        <h1>أنشطتي وأسئلتي</h1>
       </div>
       <span class="pill-count">${activities.length} نشاط</span>
     </div>
-    <div class="activity-grid">`;
-
-  const [{ data: allQuestions }] = await Promise.all([
-    db.from("questions").select("activity_id").in("activity_id", activities.map((item) => item.id)),
-  ]);
-  const questionCounts = {};
-  (allQuestions || []).forEach((q) => { questionCounts[q.activity_id] = (questionCounts[q.activity_id] || 0) + 1; });
-
-  activities.forEach((item) => {
-    const count = questionCounts[item.id] || 0;
-    html += `
-      <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}">
-        <span class="activity-card__status ${item.is_open ? "is-open" : ""}">${item.is_open ? "مفتوح" : "مغلق"}</span>
-        <span class="activity-card__title">${esc(item.title)}</span>
-        <span class="activity-card__meta">${count} ${count === 1 ? "سؤال" : "أسئلة"}</span>
-      </button>`;
-  });
-  html += `</div>`;
+    <div class="activity-picker">
+      <label for="student-activity-select">اختر النشاط</label>
+      <select id="student-activity-select">
+        ${activities.map((item) => {
+          const count = (qs || []).filter((q) => q.activity_id === item.id).length;
+          return `<option value="${item.id}" ${item.id === selectedActivityId ? "selected" : ""}>${esc(item.title)} — ${item.is_open ? "مفتوح" : "مغلق"} · ${count} ${count === 1 ? "سؤال" : "أسئلة"}</option>`;
+        }).join("")}
+      </select>
+    </div>`;
 
   const activityQuestions = (qs || []).filter((q) => q.activity_id === selectedActivityId);
   const byQ = Object.fromEntries((ans || []).map((a) => [a.question_id, a]));
@@ -262,28 +253,32 @@ async function renderStudent() {
   activityQuestions.forEach((q, i) => {
     const a = byQ[q.id];
     html += `
-      <article class="card q" data-q="${q.id}">
-        <div class="q__num">${i + 1}</div>
-        <div class="q__text">${esc(q.body)}</div>
-        <div class="q__body">
-          <textarea aria-label="إجابة السؤال ${i + 1}" ${closed ? "disabled" : ""} placeholder="اكتب إجابتك هنا">${esc(a?.body ?? "")}</textarea>
-          <div class="q__foot">
-            <button class="btn btn--primary" type="button" disabled>${a ? "حفظ التعديل" : "إرسال الإجابة"}</button>
-            <span class="q__status ${a ? "saved" : ""}" role="status" aria-live="polite">${a ? "تم الحفظ " + fmtTime(a.updated_at) : "لم تُرسل بعد"}</span>
-            <span class="q__count"></span>
+      <details class="student-question" ${i === activityQuestions.length - 1 ? "open" : ""}>
+        <summary>
+          <span class="q__num">${i + 1}</span>
+          <span class="q__text">${esc(q.body)}</span>
+          <span class="student-question__hint">${a ? "تمت الإجابة" : "ابدأ الإجابة"}</span>
+        </summary>
+        <article class="card q" data-q="${q.id}">
+          <div class="q__body">
+            <textarea aria-label="إجابة السؤال ${i + 1}" ${closed ? "disabled" : ""} placeholder="اكتب إجابتك هنا">${esc(a?.body ?? "")}</textarea>
+            <div class="q__foot">
+              <button class="btn btn--primary" type="button" disabled>${a ? "حفظ التعديل" : "إرسال الإجابة"}</button>
+              <span class="q__status ${a ? "saved" : ""}" role="status" aria-live="polite">${a ? "تم الحفظ " + fmtTime(a.updated_at) : "لم تُرسل بعد"}</span>
+              <span class="q__count"></span>
+            </div>
           </div>
-        </div>
-      </article>`;
+        </article>
+      </details>`;
   });
   html += `</section>`;
   view.innerHTML = html;
   observeReveals(view, "student");
 
-  view.querySelectorAll("[data-activity]").forEach((card) =>
-    card.addEventListener("click", () => {
-      selectedActivityId = Number(card.dataset.activity);
+  $("#student-activity-select").addEventListener("change", (e) => {
+      selectedActivityId = Number(e.target.value);
       renderStudent();
-    }));
+  });
 
   view.querySelectorAll("article.q").forEach((card) => {
     const qid = Number(card.dataset.q);
@@ -449,12 +444,19 @@ async function renderAnswers() {
 
   const activityQuestions = qs.data.filter((q) => q.activity_id === selectedActivityId);
   const activityAnswers = ans.data.filter((a) => activityQuestions.some((q) => q.id === a.question_id));
+  if (!activityQuestions.some((q) => q.id === selectedQuestionId)) {
+    selectedQuestionId = activityQuestions.at(-1)?.id ?? null;
+  }
+  const selectedQuestion = activityQuestions.find((q) => q.id === selectedQuestionId);
 
   let html = `
     <div class="stats">
       <select id="activity-select" aria-label="اختر النشاط">
         ${activities.map((item) => `<option value="${item.id}" ${item.id === selectedActivityId ? "selected" : ""}>${esc(item.title)}</option>`).join("")}
       </select>
+      ${activityQuestions.length ? `<select id="question-select" aria-label="اختر السؤال">
+        ${activityQuestions.map((q, i) => `<option value="${q.id}" ${q.id === selectedQuestionId ? "selected" : ""}>السؤال ${i + 1}: ${esc(q.body)}</option>`).join("")}
+      </select>` : ""}
       <span class="pill">عدد الطلاب: ${studentsCount}</span>
       <span class="pill">عدد الإجابات: ${activityAnswers.length}</span>
       <button id="scan-all" class="btn btn--primary btn--sm" type="button">فحص الإجابات غير المفحوصة</button>
@@ -466,16 +468,16 @@ async function renderAnswers() {
 
   if (!activityQuestions.length) html += `<p class="empty">لم تُضف أسئلة لهذا النشاط بعد. أضفها من تبويب «الأسئلة والنشاط».</p>`;
 
-  activityQuestions.forEach((q, i) => {
+  (selectedQuestion ? [selectedQuestion] : []).forEach((q, i) => {
     const rows = activityAnswers.filter((a) => a.question_id === q.id);
     rows.sort(sortMode === "ai"
       ? (a, b) => totalScore(b) - totalScore(a)
       : (a, b) => nameOf[a.student_id].localeCompare(nameOf[b.student_id], "ar"));
 
     html += `
-      <details class="qblock" ${i === 0 ? "open" : ""}>
+      <details class="qblock" open>
         <summary>
-          <span class="qblock__title">${i + 1}. ${esc(q.body)}</span>
+          <span class="qblock__title">${activityQuestions.findIndex((item) => item.id === q.id) + 1}. ${esc(q.body)}</span>
           <span class="qblock__count">${rows.length} من ${studentsCount} أجابوا</span>
         </summary>
         ${rows.length ? rows.map((a) => `
@@ -493,6 +495,11 @@ async function renderAnswers() {
 
   $("#activity-select")?.addEventListener("change", (e) => {
     selectedActivityId = Number(e.target.value);
+    selectedQuestionId = null;
+    renderAnswers();
+  });
+  $("#question-select")?.addEventListener("change", (e) => {
+    selectedQuestionId = Number(e.target.value);
     renderAnswers();
   });
   $("#sort")?.addEventListener("change", (e) => { sortMode = e.target.value; renderAnswers(); });
@@ -618,13 +625,14 @@ async function renderManage() {
       <div><span class="eyebrow">مكتبة الأنشطة</span><h1>الأنشطة والأسئلة</h1></div>
       <button id="new-activity" class="btn btn--primary" type="button" aria-haspopup="dialog" aria-controls="new-activity-dialog">+ نشاط جديد</button>
     </div>
-    <div class="activity-grid activity-grid--manage">
-      ${activities.map((item) => `
-        <button class="activity-card ${item.id === selectedActivityId ? "is-active" : ""}" type="button" data-activity="${item.id}">
-          <span class="activity-card__status ${item.is_open ? "is-open" : ""}">${item.is_open ? "مفتوح" : "مغلق"}</span>
-          <span class="activity-card__title">${esc(item.title)}</span>
-          <span class="activity-card__meta">${(qs || []).filter((q) => q.activity_id === item.id).length} ${((qs || []).filter((q) => q.activity_id === item.id).length === 1) ? "سؤال" : "أسئلة"}</span>
-        </button>`).join("")}
+    <div class="activity-picker">
+      <label for="manage-activity-select">اختر النشاط لإدارة أسئلته</label>
+      <select id="manage-activity-select">
+        ${activities.map((item) => {
+          const count = (qs || []).filter((q) => q.activity_id === item.id).length;
+          return `<option value="${item.id}" ${item.id === selectedActivityId ? "selected" : ""}>${esc(item.title)} — ${item.is_open ? "مفتوح" : "مغلق"} · ${count} ${count === 1 ? "سؤال" : "أسئلة"}</option>`;
+        }).join("")}
+      </select>
     </div>
     ${activity ? `
       <div class="card">
@@ -645,14 +653,19 @@ async function renderManage() {
         <div class="card-heading"><h2>أسئلة النشاط</h2><span class="pill-count">${activityQuestions.length} سؤال</span></div>
         <div id="qlist">
           ${activityQuestions.length ? activityQuestions.map((q, i) => `
-            <div class="list-item" data-id="${q.id}">
-              <span class="eyebrow">السؤال ${i + 1}</span>
-              <textarea aria-label="نص السؤال ${i + 1}" style="min-height:70px">${esc(q.body)}</textarea>
-              <div class="row row--end" style="margin-top:8px">
-                <button class="btn btn--soft btn--sm" data-act="save">حفظ</button>
-                <button class="btn btn--danger btn--sm" data-act="del">حذف</button>
+            <details class="manage-question" ${i === activityQuestions.length - 1 ? "open" : ""}>
+              <summary>
+                <span class="manage-question__number">السؤال ${i + 1}</span>
+                <span class="manage-question__preview">${esc(q.body)}</span>
+              </summary>
+              <div class="list-item" data-id="${q.id}">
+                <textarea aria-label="نص السؤال ${i + 1}" style="min-height:70px">${esc(q.body)}</textarea>
+                <div class="row row--end" style="margin-top:8px">
+                  <button class="btn btn--soft btn--sm" data-act="save">حفظ</button>
+                  <button class="btn btn--danger btn--sm" data-act="del">حذف</button>
+                </div>
               </div>
-            </div>`).join("") : `<div class="empty-state empty-state--small"><h3>لا توجد أسئلة بعد</h3><p>أضف أول سؤال لهذا النشاط.</p></div>`}
+            </details>`).join("") : `<div class="empty-state empty-state--small"><h3>لا توجد أسئلة بعد</h3><p>أضف أول سؤال لهذا النشاط.</p></div>`}
         </div>
         <label for="new-q">سؤال جديد</label>
         <textarea id="new-q" aria-label="نص السؤال الجديد" style="min-height:70px" placeholder="اكتب نص السؤال"></textarea>
@@ -675,11 +688,11 @@ async function renderManage() {
     </dialog>`;
   observeReveals(view, "manage");
 
-  view.querySelectorAll("[data-activity]").forEach((card) =>
-    card.addEventListener("click", () => {
-      selectedActivityId = Number(card.dataset.activity);
+  $("#manage-activity-select")?.addEventListener("change", (e) => {
+      selectedActivityId = Number(e.target.value);
+      selectedQuestionId = null;
       renderManage();
-    }));
+  });
 
   const activityDialog = $("#new-activity-dialog");
   $("#new-activity")?.addEventListener("click", () => activityDialog.showModal());
