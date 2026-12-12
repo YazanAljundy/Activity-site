@@ -281,17 +281,22 @@ function level(pct) {
 
 function meterHTML(score) {
   if (!score) return `<div class="meter meter--none">لم تُفحص بعد <button class="btn btn--soft btn--sm" data-scan>فحص</button></div>`;
-  if (score.status === "failed")
+
+  if (score.status === "failed") {
+    // Copyleaks يرفض النص الأقصر من 255 حرفاً، فنشرح السبب بدل رسالة عامة
+    if ((score.error || "").includes("TEXT_TOO_SHORT"))
+      return `<div class="meter meter--none">الإجابة قصيرة جداً للفحص (أقل من 255 حرفاً)</div>`;
     return `<div class="meter meter--none">تعذّر الفحص <button class="btn btn--soft btn--sm" data-scan>إعادة الفحص</button></div>`;
+  }
 
   const pct = Number(score.ai_percent) || 0;
-  const assisted = Number(score.assisted_percent) || 0;
-  const lv = level(pct + assisted); // المعدّل بالـ AI يُحسب أيضاً ضمن الاشتباه
+  const lv = level(pct);
+  const sandbox = (score.label || "").startsWith("Sandbox");
   return `
     <div class="meter ${lv.cls}">
-      <div class="meter__top"><span class="meter__pct">${Math.round(pct + assisted)}%</span><span class="meter__label">${lv.text}</span></div>
-      <div class="meter__bar"><div class="meter__fill" style="width:${Math.min(100, pct + assisted)}%"></div></div>
-      <div class="meter__sub">مولّد ${Math.round(pct)}% · معدّل بالـ AI ${Math.round(assisted)}%</div>
+      <div class="meter__top"><span class="meter__pct">${Math.round(pct)}%</span><span class="meter__label">${lv.text}</span></div>
+      <div class="meter__bar"><div class="meter__fill" style="width:${Math.min(100, pct)}%"></div></div>
+      <div class="meter__sub">${sandbox ? "نتيجة تجريبية (Sandbox)" : "نسبة النص المرجّح أنه مولّد"}</div>
     </div>`;
 }
 
