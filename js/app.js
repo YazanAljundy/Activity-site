@@ -12,6 +12,8 @@ let me = null;              // صف profiles للمستخدم الحالي
 let activities = [];        // جميع الأنشطة
 let selectedActivityId = null;
 let selectedQuestionId = null;
+let selectedStudentQuestionId = null;
+const studentDrafts = new Map();
 let activity = null;
 
 /* ---------- أدوات صغيرة ---------- */
@@ -240,6 +242,10 @@ async function renderStudent() {
   const activityQuestions = (qs || []).filter((q) => q.activity_id === selectedActivityId);
   const byQ = Object.fromEntries((ans || []).map((a) => [a.question_id, a]));
   const closed = !activity.is_open;
+  if (!activityQuestions.some((q) => q.id === selectedStudentQuestionId)) {
+    selectedStudentQuestionId = activityQuestions.at(-1)?.id ?? null;
+  }
+  const selectedQuestion = activityQuestions.find((q) => q.id === selectedStudentQuestionId);
 
   html += `<section class="activity-detail">
     <div class="activity-detail__head">
@@ -249,35 +255,44 @@ async function renderStudent() {
   if (activity.description) html += `<p class="activity-detail__desc">${esc(activity.description)}</p>`;
   if (closed) html += `<div class="notice">النشاط مغلق الآن، لا يمكن إرسال إجابات أو تعديلها.</div>`;
   if (!activityQuestions.length) html += `<div class="empty-state empty-state--small"><h3>لا توجد أسئلة في هذا النشاط بعد</h3><p>ستظهر الأسئلة عندما تضيفها المعلمة.</p></div>`;
-
-  activityQuestions.forEach((q, i) => {
-    const a = byQ[q.id];
-    html += `
-      <details class="student-question" ${i === activityQuestions.length - 1 ? "open" : ""}>
-        <summary>
-          <span class="q__num">${i + 1}</span>
-          <span class="q__text">${esc(q.body)}</span>
-          <span class="student-question__hint">${a ? "تمت الإجابة" : "ابدأ الإجابة"}</span>
-        </summary>
-        <article class="card q" data-q="${q.id}">
+    if (selectedQuestion) {
+      const questionNumber = activityQuestions.findIndex((q) => q.id === selectedQuestion.id) + 1;
+      const a = byQ[selectedQuestion.id];
+      const answerBody = studentDrafts.has(selectedQuestion.id)
+        ? studentDrafts.get(selectedQuestion.id)
+        : a?.body ?? "";
+      html += `
+        <div class="question-picker">
+          <label for="student-question-select">اختر السؤال</label>
+          <select id="student-question-select">
+            ${activityQuestions.map((q, i) => `<option value="${q.id}" ${q.id === selectedQuestion.id ? "selected" : ""}>السؤال ${i + 1}</option>`).join("")}
+          </select>
+        </div>
+        <article class="card student-question-card q" data-q="${selectedQuestion.id}">
+          <div class="student-question-card__heading">السؤال ${questionNumber}</div>
+          <p class="student-question-card__prompt">${esc(selectedQuestion.body)}</p>
           <div class="q__body">
-            <textarea aria-label="إجابة السؤال ${i + 1}" ${closed ? "disabled" : ""} placeholder="اكتب إجابتك هنا">${esc(a?.body ?? "")}</textarea>
+            <textarea aria-label="إجابة السؤال ${questionNumber}" ${closed ? "disabled" : ""} placeholder="اكتب إجابتك هنا">${esc(answerBody)}</textarea>
             <div class="q__foot">
               <button class="btn btn--primary" type="button" disabled>${a ? "حفظ التعديل" : "إرسال الإجابة"}</button>
               <span class="q__status ${a ? "saved" : ""}" role="status" aria-live="polite">${a ? "تم الحفظ " + fmtTime(a.updated_at) : "لم تُرسل بعد"}</span>
               <span class="q__count"></span>
-            </div>
           </div>
-        </article>
-      </details>`;
-  });
+          </div>
+        </article>`;
+    }
   html += `</section>`;
   view.innerHTML = html;
   observeReveals(view, "student");
 
   $("#student-activity-select").addEventListener("change", (e) => {
-      selectedActivityId = Number(e.target.value);
-      renderStudent();
+    selectedActivityId = Number(e.target.value);
+    selectedStudentQuestionId = null;
+    renderStudent();
+  });
+  $("#student-question-select")?.addEventListener("change", (e) => {
+    selectedStudentQuestionId = Number(e.target.value);
+    renderStudent();
   });
 
   view.querySelectorAll("article.q").forEach((card) => {
@@ -290,6 +305,7 @@ async function renderStudent() {
 
     const refresh = () => {
       const v = ta.value.trim();
+      studentDrafts.set(qid, ta.value);
       count.textContent = v ? `${v.split(/\s+/).length} كلمة` : "";
       btn.disabled = closed || !v || v === saved; // لا حفظ إلا عند وجود تغيير فعلي
     };
@@ -322,6 +338,7 @@ async function renderStudent() {
         return fail(error, "تعذّر حفظ الإجابة.");
       }
       saved = body;
+      studentDrafts.set(qid, body);
       restoreButton();
       btn.textContent = "حفظ التعديل";
       status.className = "q__status saved";
