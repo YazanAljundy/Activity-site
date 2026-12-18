@@ -1041,3 +1041,40 @@ input, textarea, select {
 @media (prefers-reduced-motion: reduce) {
   .student-question-card { animation: none; }
 }
+
+/* أضف هذا في آخر css/style.css: شكل النتيجة منخفضة الثقة وتنبيه "عُدّلت بعد الفحص" */
+.meter--low .meter__fill { opacity: .4; }
+.meter--low .meter__pct  { opacity: .65; }
+.meter__warn { color: var(--mid); margin-top: 4px; }
+.meter__actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+
+/* ===== ميزات جديدة: إجابات الزملاء + الغياب ===== */
+.peer { border-top: 1px solid var(--line); padding: 14px 22px; }
+.alert-absence {
+  background: var(--high-wash); color: #7d3341; border: 1px solid #e3b9c1;
+  border-radius: var(--radius); padding: 12px 16px; margin-bottom: 16px; line-height: 1.7;
+}
+.absence-count { font-size: 1rem; margin: 6px 0 4px; color: var(--ink-soft); }
+.absence-count span { font-size: 2.4rem; font-weight: 600; color: var(--ink); margin-inline-end: .2em; }
+.absence-count.is-over span { color: var(--high); }
+.absence-badge.is-over { background: var(--high-wash); color: #7d3341; border-radius: 999px; padding: .15em .8em; font-weight: 600; }
+.stats .pill.pill--warn { background: var(--high-wash); color: #7d3341; }
+.absence-add { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 22px; border-top: 1px solid var(--line); background: var(--sage-wash); }
+.absence-add input[type=text] { flex: 1 1 160px; min-width: 0; }
+.absence-add input[type=date] { flex: 0 0 auto; width: auto; }
+details > .user-row { padding-inline: 22px; }
+
+/* ===== تحسينات الموبايل ===== */
+.q__body { grid-column: 1 / -1; }            /* مربع الإجابة بعرض البطاقة كاملاً */
+.q textarea { min-height: 9em; }
+@media (max-width: 640px) {
+  .q__foot .btn--primary { width: 100%; }
+  .topbar .btn { min-height: 0; padding: .35em .9em; }
+  .arow, .peer, .absence-add, details > .user-row { padding-inline: 14px; }
+}
+@media (pointer: coarse) { .btn--sm { min-height: 40px; } }
+/* التفاصيل المطوية للإجابات الطويلة: تلاشٍ يوحي بوجود المزيد */
+.arow__text:not(.open) { -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.arow__text.open { -webkit-mask-image: none; mask-image: none; }
+/* أزرار الإدخال اليدوي المتكررة: تبدو كروابط لتقلّ الضوضاء */
+.meter__actions .btn--ghost { border: 0; background: none; text-decoration: underline; color: var(--ink-soft); padding-inline: .4em; }
